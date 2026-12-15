@@ -1,0 +1,1 @@
+{"name":"stockpilot","private":true,"type":"module","scripts":{"start":"node backend/server.js","test":"node test.js"},"engines":{"node":">=24"}}
