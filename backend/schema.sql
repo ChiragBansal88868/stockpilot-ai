@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS inventory(sku TEXT PRIMARY KEY,name TEXT,price INTEGER,Delhi INTEGER,Mumbai INTEGER);
+CREATE TABLE IF NOT EXISTS sales(day TEXT,sku TEXT REFERENCES inventory,city TEXT,units INTEGER,revenue INTEGER,PRIMARY KEY(day,sku,city));
+CREATE TABLE IF NOT EXISTS audit(time TEXT,actor TEXT,event TEXT);
