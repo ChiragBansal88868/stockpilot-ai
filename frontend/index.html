@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StockPilot • Operations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#19243a;font:14px/1.5 system-ui}main{max-width:1220px;margin:auto;padding:26px 4%}header,nav,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:18px 4%;background:#101c30;color:white}header strong{font-size:21px;letter-spacing:-.8px;margin-right:auto}i{color:#63e1be;font-style:normal}button,input,select{font:inherit;border:1px solid #dbe1ec;border-radius:9px;padding:10px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600;color:#304161}button:hover,.active,.primary{background:#4854d9;color:white;border-color:#4854d9}button:disabled{opacity:.45;cursor:auto}nav button{background:none;border:0}section,article,dialog{background:white;border:1px solid #e0e6ee;border-radius:16px;padding:21px;margin:16px 0;overflow:auto}dialog{margin:auto;max-width:min(94%,460px)}dialog::backdrop{background:#101c3080}h1,h2,p{margin:0 0 12px}h1{font-size:30px;letter-spacing:-1px}h2{font-size:17px}small,p{color:#62718c}input{min-width:0}form input{margin-bottom:10px;width:100%}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:14px}.grid article{margin:0}article b{font-size:25px;display:block;letter-spacing:-1px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:12px;border-bottom:1px solid #edf0f5}th{color:#63718a;font-size:12px;background:#f6f8fb}td button{padding:5px 10px}em{background:#ffebda;color:#a54308;padding:3px 9px;border-radius:20px;font-style:normal}.bar{height:12px;background:#545de0;border-radius:4px}.line{display:grid;grid-template-columns:105px 1fr 100px;align-items:center;gap:8px;margin:10px 0;font-size:12px}.line span:last-child{text-align:right}.plan{padding:12px 0;border-top:1px solid #eee}.plan b{margin-right:auto}#notice{position:fixed;top:20px;left:5%;background:#16253f;color:white;padding:14px;border-radius:10px;z-index:10;max-width:90%}#notice:empty{display:none}pre{overflow:auto;background:#111e33;color:#9bf4d9;padding:16px;border-radius:12px}#login{max-width:410px;margin:12vh auto;padding:32px}#login button{width:100%}#ask{flex:1;min-width:180px}details{margin-top:12px}summary{cursor:pointer;color:#4753ce}code{color:#3948c2}
+</style>
+<header><strong><i>◈</i> StockPilot</strong><span id="who">Inventory operations</span><button id="out" hidden>Sign out</button></header>
+<main>
+<section id="login"><small>STOCKPILOT &nbsp; / &nbsp; WORKSPACE</small><h1>Welcome back</h1><p>Sign in to manage stock across warehouses.</p><form id="auth"><label>Username<input name="user" required placeholder="admin or analyst"></label><label>Password<input type="password" required name="password"></label><button class="primary">Sign in →</button></form></section>
+<div id="app" hidden>
+<nav id="nav"></nav>
+<section style="border-color:#bdc4ff"><div class="row"><b style="color:#4854d9">✦ Pilot</b><input id="ask" placeholder="Show sales dashboard for Mumbai last 7 days"><button id="translate">AI translate</button><button class="primary" id="go">Run ↗</button></div>
+<details><summary>Try a command</summary><div id="examples"></div></details></section>
+<div id="view"></div></div></main>
+<dialog id="modal"><form id="edit"><h2>Product details</h2><div id="fields"></div><div class="row"><button class="primary">Save product</button><button type="button" onclick="by('modal').close()">Cancel</button></div></form></dialog>
+<div id="notice" role="status"></div>
+<script>
+const by=id=>document.getElementById(id),esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),money=x=>'₹'+x.toLocaleString('en-IN')
+let data,page='Overview',timer,filter='',city='',days=30,metric='revenue',editing=false,limit=Infinity
+function toast(s){by('notice').textContent=s;clearTimeout(timer);timer=setTimeout(()=>by('notice').textContent='',5000)}
+window.onunhandledrejection=e=>toast(e.reason.message)
+async function api(path,body={},key=sessionStorage.pilotToken){
+ const r=await fetch('/'+path,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+ if(!r.ok){if(r.status===401&&path==='state')logout();throw Error((await r.json()).error)}
+ return path==='export'?r.blob():r.json()
+}
+function logout(){sessionStorage.removeItem('pilotToken');location.reload()}
+by('out').onclick=async()=>{await api('logout');logout()}
+by('auth').onsubmit=async e=>{e.preventDefault();sessionStorage.pilotToken=(await api('login',Object.fromEntries(new FormData(e.target)))).key;await refresh()}
+async function refresh(path='state',body={}){
+ data=await api(path,body);by('login').hidden=true;by('app').hidden=by('out').hidden=false
+ by('who').textContent=data.brand+'  /  '+data.role;render();if(path!=='state')toast('Saved • StockPilot updated')
+}
+const tabs=['Overview','Inventory','Sales','Transfers','Import & export','Agents','History']
+function openPage(p){page=p;filter=city='';limit=Infinity;days=30;metric='revenue';refresh()}
+const table=(head,rows)=>'<table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(rows.length?'':'<p>No matching records</p>')
+function chart(title,obj,currency=false){
+ let pairs=Object.entries(obj).sort((a,b)=>b[1]-a[1]),max=Math.max(1,...Object.values(obj))
+ return '<section><h2>'+title+'</h2>'+pairs.slice(0,10).map(([k,v])=>'<div class="line"><span>'+esc(k)+'</span><div class="bar" style="width:'+100*v/max+'%"></div><span>'+(currency?money(v):v)+'</span></div>').join('')+'</section>'
+}
+function group(rows,k,v){let o=Object.create(null);for(let r of rows)o[r[k]]=(o[r[k]]||0)+r[v];return o}
+function render(){
+ by('nav').innerHTML=tabs.map(t=>'<button class="'+(page===t?'active':'')+'" onclick="openPage(\''+t+'\')">'+t+'</button>').join('')
+ const lock=data.role==='admin'?'':' disabled',places=city?[city]:['Delhi','Mumbai']
+ const inv=data.inventory.filter(p=>(p.sku+' '+p.name).toLowerCase().includes(filter.toLowerCase())&&places.some(c=>p[c]<limit))
+ const cutoff=new Date(Date.now()-(days-1)*86400000).toISOString().slice(0,10)
+ const sales=data.sales.filter(s=>places.includes(s.city)&&s.day>=cutoff&&s.day<=new Date().toISOString().slice(0,10))
+ const sum=k=>sales.reduce((a,b)=>a+b[k],0),stock=p=>places.reduce((a,c)=>a+p[c],0)
+ let html='<h1>'+page+'</h1>'
+ const plans='<section><h2>Rebalance before reordering</h2><p>Use the past seven days of sales as next week’s target. Keep a week of cover at the sending warehouse. Approval immediately moves demo stock.</p>'+data.plans.map((t,i)=>'<div class="row plan"><b>'+t.sku+' · '+t.from+' → '+t.to+'</b>'+t.qty+' pairs <button '+lock+' onclick="move('+i+')">Approve transfer</button></div>').join('')+(data.plans.length?'':'No actionable gaps today.')+'</section>'
+ if(['Overview','Sales','Inventory'].includes(page)){
+ html+='<p>'+(city||'Delhi + Mumbai')+' &nbsp; / &nbsp; Last '+days+' days · UTC &nbsp; / &nbsp; Current inventory snapshot</p><div class="grid">'+[['Revenue',money(sum('revenue'))],['Pairs sold',sum('units')],['Stock on hand',inv.reduce((a,p)=>a+stock(p),0)],['Locations below 10',inv.reduce((a,p)=>a+places.filter(c=>p[c]<10).length,0)]].map(([k,v])=>'<article><small>'+k+'</small><b>'+v+'</b></article>').join('')+'</div>'
+ if(page!=='Inventory')html+='<div class="grid">'+chart('Top products · '+metric,group(sales,'sku',metric),metric==='revenue')+chart('Warehouse · '+metric,group(sales,'city',metric),metric==='revenue')+'</div>'
+ if(page==='Overview')html+=plans
+ if(page==='Sales')html+='<section><h2>Sales ledger</h2>'+table(['Day','SKU','City','Units','Revenue'],sales.map(s=>[s.day,s.sku,s.city,s.units,money(s.revenue)]))+'</section>'
+ if(page==='Inventory')html+=chart('Stock by SKU · '+(city||'all warehouses'),Object.fromEntries(inv.map(p=>[p.sku,stock(p)])))+'<section><div class="row"><input placeholder="Search name or SKU" id="search" value="'+esc(filter)+'"><button onclick="filter=by(\'search\').value;render()">Search</button><button class="primary" '+lock+' onclick="product()">+ Add product</button></div><br>'+table(['SKU','Product','Price',...places,'Actions'],inv.map(p=>[p.sku,esc(p.name),money(p.price),...places.map(c=>p[c]<10?'<em>'+p[c]+'</em>':p[c]),'<button '+lock+' onclick="product(\''+p.sku+'\')">Edit</button> <button '+lock+' onclick="removeProduct(\''+p.sku+'\')">Delete</button>']))+'</section>'
+ }
+ if(page==='Transfers')html+=plans
+ if(page==='History')html+='<section>'+table(['Time (UTC)','Actor','Change'],data.audit.map(a=>Object.values(a).map(esc)))+'</section>'
+ if(page==='Import & export')html+='<section><h2>Data exchange</h2><p>Inventory columns — sku,name,price,Delhi,Mumbai<br>Sales columns — day,sku,city,units,revenue<br>Use YYYY-MM-DD. Imports replace matching SKU or day + SKU + city records. One invalid row cancels the entire batch.</p><div class="row"><select id="kind"><option>inventory</option><option>sales</option></select><input type="file" id="file" accept=".csv,.xlsx"><button '+lock+' onclick="upload()">Import</button></div><br><button onclick="downloadFile(\'csv\')">Download CSV</button> <button onclick="downloadFile(\'xlsx\')">Download Excel</button></section>'
+ if(page==='Agents')html='<h1>Agent console</h1><section><h2>Test a separate bearer key</h2><p>Reader can inspect data. Writer can also set stock. MCP endpoint '+esc(location.origin)+'/mcp</p><div class="row"><input type="password" id="agent" placeholder="Agent key"><select id="tool"><option>agent/inventory</option><option>agent/sales</option><option>agent/me</option><option>agent/recommend</option><option>tools/list</option><option>tools/call</option></select><button onclick="probe()">Send request</button></div><pre id="result">Select tools/call to run recommend via MCP.</pre></section>'
+ by('view').innerHTML=html
+}
+async function probe(){let t=by('tool').value,m=t.startsWith('tools');by('result').textContent=JSON.stringify(await api(m?'mcp':t,m?{jsonrpc:'2.0',id:1,method:t,params:{name:'recommend',arguments:{}}}:{},by('agent').value),null,2)}
+function product(sku){
+ editing=!!sku;let p=data.inventory.find(x=>x.sku===sku)||{}
+ by('fields').innerHTML=['sku','name','price','Delhi','Mumbai'].map((k,i)=>'<label>'+k+'<input required '+(editing&&!i?'readonly':'')+' '+(i>1?'type="number" min="0"':'')+' value="'+esc(p[k]??'')+'"></label>').join('')
+ by('modal').showModal()
+}
+by('edit').onsubmit=async e=>{e.preventDefault();let row=[...by('fields').querySelectorAll('input')].map(x=>x.value);row[0]=row[0].toUpperCase();by('modal').close();await refresh(editing?'edit':'create',{row})}
+function removeProduct(sku){if(confirm('Delete '+sku+'? Products linked to sales cannot be deleted.'))refresh('delete',{sku})}
+function move(i){let t=data.plans[i];if(confirm('Move '+t.qty+' units of '+t.sku+' to '+t.to+' now?'))refresh('transfer',t)}
+async function upload(){
+ const f=by('file').files[0];if(!f||f.size>2000000)return toast('Choose a CSV or XLSX up to 2 MB')
+ if(!confirm('Import '+f.name+' and replace matching records?'))return
+ const reader=new FileReader();reader.onload=()=>refresh('import',{file:reader.result.split(',')[1],fmt:f.name.split('.').pop().toLowerCase(),kind:by('kind').value});reader.readAsDataURL(f)
+}
+async function downloadFile(fmt,kind=by('kind').value){
+ let a=document.createElement('a');a.href=URL.createObjectURL(await api('export',{fmt,kind}));a.download=kind+'.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+const examples=['Show sales dashboard for Mumbai last 7 days','Show units sold last 14 days','Show inventory below 10 in Delhi','Show PEG42','Add RUN9 Demo Runner price 4999 Delhi 50 Mumbai 5','Set RUN9 Mumbai to 20','Delete RUN9','Upload inventory','Download sales Excel','Recommend transfers']
+by('examples').innerHTML=examples.map(x=>'<button>'+x+'</button>').join('')
+by('examples').onclick=e=>{by('ask').value=e.target.textContent}
+by('ask').onkeydown=e=>{if(e.key==='Enter')by('go').click()}
+by('translate').onclick=async()=>{by('ask').value=(await api('interpret',{prompt:by('ask').value})).command;toast('Check the command, then press Run')}
+by('go').onclick=()=>{
+ const q=by('ask').value.trim(),kind=/sales/i.test(q)?'sales':'inventory'
+ let m
+ if(/^download|^export/i.test(q))return downloadFile(/csv/i.test(q)?'csv':'xlsx',kind)
+ if(/^(upload|import)/i.test(q)){
+ if(!by('file')){page='Import & export';render()}
+ by('kind').value=kind;if(by('file').files.length)return upload()
+ by('file').onchange=upload;return by('file').click()
+ }
+ if(m=q.match(/^(?:add|create) ([\w-]+) (.+) price (\d+) Delhi (\d+) Mumbai (\d+)$/i)){
+ if(confirm(q))refresh('create',{row:[m[1].toUpperCase(),...m.slice(2)]});return
+ }
+ if(m=q.match(/^(?:set|update) ([\w-]+) (Mumbai|Delhi) to (\d+)$/i)){
+ if(confirm(q))refresh('stock',{sku:m[1].toUpperCase(),city:/delhi/i.test(m[2])?'Delhi':'Mumbai',qty:m[3]});return
+ }
+ if(m=q.match(/^delete ([\w-]+)$/i))return removeProduct(m[1].toUpperCase())
+ if(/recommend|transfer/i.test(q))return openPage('Transfers')
+ if(!/^(show|find|list|dashboard|sales|inventory|generate|create dashboard)/i.test(q))return toast('Open Try a command for supported formats')
+ page=/sales|revenue|sold/i.test(q)?'Sales':/inventory|stock/i.test(q)?'Inventory':/dashboard/i.test(q)?'Overview':'Inventory'
+ filter=/inventory|stock|dashboard|sales|sold|revenue/i.test(q)?'':q.replace(/^(show|find|list) /i,'')
+ days=Math.min(3650,Number(q.match(/(\d+) days/i)?.[1])||30)
+ city=/mumbai/i.test(q)?'Mumbai':/delhi/i.test(q)?'Delhi':''
+ metric=/units/i.test(q)?'units':'revenue'
+ limit=Number(q.match(/(?:below|under) (\d+)/i)?.[1]??(/low stock/i.test(q)?10:Infinity));refresh()
+}
+if(sessionStorage.pilotToken)refresh()
+</script></html>
+
+
